@@ -23,14 +23,8 @@ jobs:
           targets: aarch64-linux-android
       - name: Build effectcraft-cli (aarch64)
         env:
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/ndk-link.sh
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/scripts/android/ndk-link.sh
         run: |
-          cat > ndk-link.sh <<'SH'
-#!/bin/sh
-exec "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" "$@"
-SH
-          chmod +x ndk-link.sh
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$PWD/ndk-link.sh"
           cargo build --locked --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -40
       - uses: actions/upload-artifact@v4
         with:

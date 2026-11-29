@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" "$@"
