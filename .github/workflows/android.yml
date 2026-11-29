@@ -1,0 +1,39 @@
+name: android-cli-spike
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "NDK=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> $GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build effectcraft-cli (aarch64)
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/ndk-link.sh
+        run: |
+          cat > ndk-link.sh <<'SH'
+#!/bin/sh
+exec "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" "$@"
+SH
+          chmod +x ndk-link.sh
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$PWD/ndk-link.sh"
+          cargo build --locked --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: effectcraft-cli-aarch64
+          path: target/aarch64-linux-android/debug/effectcraft-cli
+          if-no-files-found: ignore
