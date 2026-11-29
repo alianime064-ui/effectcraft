@@ -26,7 +26,9 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/scripts/android/ndk-link.sh
         run: |
-          cargo build --locked --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -40
+          set -o pipefail
+          export PATH="$(sh scripts/android/ndk-env.sh):$PATH"
+          cargo build --locked --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -60
       - uses: actions/upload-artifact@v4
         with:
           name: effectcraft-cli-aarch64
