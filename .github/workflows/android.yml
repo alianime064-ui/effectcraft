@@ -28,9 +28,25 @@ jobs:
         run: |
           set -o pipefail
           export PATH="$(sh scripts/android/ndk-env.sh):$PATH"
-          cargo build --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -60
+          cargo build --release --target aarch64-linux-android --bin effectcraft-cli 2>&1 | tail -60
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+            target/aarch64-linux-android/release/effectcraft-cli
+          ls -la target/aarch64-linux-android/release/effectcraft-cli
       - uses: actions/upload-artifact@v4
         with:
-          name: effectcraft-cli-aarch64
-          path: target/aarch64-linux-android/debug/effectcraft-cli
+          name: effectcraft-cli-aarch64-release
+          path: target/aarch64-linux-android/release/effectcraft-cli
           if-no-files-found: ignore
+
+      - name: Publish engine release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create engine-stageA \
+            target/aarch64-linux-android/release/effectcraft-cli#ec-cli-android-arm64 \
+            --title "Engine Stage A — effectcraft-cli aarch64" \
+            --notes "Release-mode, stripped. Proof build for on-device exec." \
+            --prerelease || \
+          gh release upload engine-stageA \
+            target/aarch64-linux-android/release/effectcraft-cli#ec-cli-android-arm64 --clobber
