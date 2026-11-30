@@ -1,0 +1,30 @@
+//! EffectCraft on Android — the same desktop app, hosted by eframe's wgpu
+//! Android backend (winit android-activity + Vulkan/GLES).
+//!
+//! All UI, engine, effects and automation code is shared with the desktop
+//! build; this crate is only the OS shell.
+#![cfg(target_os = "android")]
+
+use android_activity::AndroidApp;
+
+#[no_mangle]
+fn android_main(app: AndroidApp) {
+    log::info!("effectcraft android {}: starting", env!("CARGO_PKG_VERSION"));
+    let session = effectcraft_host::session();
+    let mut options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    options.android_app = Some(app);
+    let result = eframe::run_native(
+        "EffectCraft",
+        options,
+        Box::new(move |cc| {
+            effectcraft_ui_egui::framework::install(&cc.egui_ctx)?;
+            Ok(Box::new(effectcraft_ui_egui::EffectcraftApp::new(session)))
+        }),
+    );
+    if let Err(e) = result {
+        log::error!("eframe exited: {e}");
+    }
+}

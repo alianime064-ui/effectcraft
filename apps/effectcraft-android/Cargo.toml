@@ -1,0 +1,23 @@
+[package]
+name = "effectcraft-android"
+description = "EffectCraft for Android — the full desktop studio, hosted by eframe's wgpu Android backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+effectcraft-ui-egui = { workspace = true }
+effectcraft-host = { workspace = true }
+eframe = { workspace = true, features = ["default_fonts", "wgpu"] }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+[package.metadata.android]
+package = "ai.storyteller.effectcraft"
+apk_label = "EffectCraft"
+build_targets = ["aarch64-linux-android"]
