@@ -2,12 +2,10 @@
 //! without any inbound network path to the phone.
 //!
 //! Mailbox = comments on one pinned issue in a small private repo. The agent posts
-//! `{"cmd": {<control request>}, "upload": ["<path>", ...]}`; this loop forwards `cmd`
+//! `{"cmd": {<control request>}, "upload": ["<path>", ...], "download": ["name", ...]}`;
+//! this loop downloads requested assets to `data_dir/media`, forwards `cmd`
 //! to the control server, uploads any requested files as release assets, and posts
-//! `{"reply": {"id": .., "response": .., "uploads": [{"name","url"}]}}`.
-//!
-//! The token comes from `EC_RELAY_TOKEN` at build time (CI secret); without it the
-//! relay stays off and the app is otherwise unchanged.
+//! `{"reply": {"id": .., "response": .., "uploads": [...], "downloads": [...]}}`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -23,50 +21,48 @@ const REPO: &str = match option_env!("EC_RELAY_REPO") {
 const ISSUE: u64 = 1;
 const ARTIFACTS_TAG: &str = "artifacts";
 const POLL: Duration = Duration::from_secs(5);
-const MAX_COMMENT: usize = 60_000;
-const TOKEN: Option<&str> = option_env!("EC_RELAY_TOKEN");
 
 pub fn spawn(data_dir: Option<PathBuf>) {
-    let Some(token) = TOKEN.filter(|t| !t.is_empty()) else {
-        log::info!("relay: EC_RELAY_TOKEN not set at build time; agent relay disabled");
+    let Some(token) = option_env!("EC_RELAY_TOKEN") else {
+        log::info!("relay: EC_RELAY_TOKEN not set at build time; relay disabled");
         return;
     };
-    let token = token.to_string();
-    std::thread::spawn(move || run(data_dir, token));
-    log::info!("relay: polling {REPO} issue #{ISSUE} every {}s", POLL.as_secs());
-}
-
-fn run(data_dir: Option<PathBuf>, token: String) {
-    let state_path = data_dir.as_ref().map(|d| d.join("relay_state"));
-    // Never replay history: without state, start at the newest comment.
-    let mut last_seen: u64 = state_path
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or_else(|| latest_comment_id(&token).unwrap_or(0));
-    loop {
-        match poll_once(&token, data_dir.as_deref(), &mut last_seen) {
-            Ok(()) => {
-                if let Some(p) = &state_path {
-                    let _ = std::fs::write(p, last_seen.to_string());
-                }
-            }
-            Err(e) => log::warn!("relay poll: {e}"),
-        }
-        std::thread::sleep(POLL);
+    if token.is_empty() {
+        log::info!("relay: EC_RELAY_TOKEN empty; relay disabled");
+        return;
     }
+    log::info!("relay: starting polling loop for repo {REPO} issue #{ISSUE}");
+    std::thread::Builder::new()
+        .name("ec-relay".into())
+        .spawn(move || {
+            let mut last_seen = match latest_comment_id(token) {
+                Some(id) => {
+                    log::info!("relay: initialized last_seen={id}");
+                    id
+                }
+                None => {
+                    log::warn!("relay: could not read initial comments; starting from 0");
+                    0
+                }
+            };
+            loop {
+                if let Err(e) = poll_once(token, data_dir.as_deref(), &mut last_seen) {
+                    log::warn!("relay: poll error: {e}");
+                }
+                std::thread::sleep(POLL);
+            }
+        })
+        .expect("spawn relay thread");
 }
 
 fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Result<(), String> {
-    let comments = gh(
-        token,
-        "GET",
-        &format!("/repos/{REPO}/issues/{ISSUE}/comments?per_page=100"),
-        None,
-    )?;
-    let Some(list) = comments.as_array() else { return Ok(()) };
-    for c in list {
-        let id = c["id"].as_u64().unwrap_or(0);
+    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments?per_page=100&since={}", last_seen);
+    let comments = gh(token, "GET", &path, None)?;
+    let Some(arr) = comments.as_array() else {
+        return Ok(());
+    };
+    for c in arr {
+        let Some(id) = c["id"].as_u64() else { continue };
         if id <= *last_seen {
             continue;
         }
@@ -82,28 +78,42 @@ fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Resul
 }
 
 fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: Option<Value>, download: Option<Value>) {
+    let id = cmd.get("id").cloned().unwrap_or(Value::Null);
+    
+    // Inbound media downloader: downloads assets to internal app storage
     let mut downloaded = Vec::new();
     if let (Some(dir), Some(list)) = (data_dir, download.and_then(|d| d.as_array().cloned())) {
         let media_dir = dir.join("media");
+        let _ = std::fs::create_dir_all(&media_dir);
         for item in list {
-            let (url, name) = if let Some(s) = item.as_str() {
-                (s, file_name(s))
+            let (target_url, name) = if let Some(s) = item.as_str() {
+                if !s.starts_with("http://") && !s.starts_with("https://") {
+                    match resolve_release_asset(token, s) {
+                        Ok(u) => (u, s.to_string()),
+                        Err(e) => {
+                            downloaded.push(json!({"name": s, "error": format!("resolve error: {e}")}));
+                            continue;
+                        }
+                    }
+                } else {
+                    (s.to_string(), file_name(s))
+                }
             } else if let Some(obj) = item.as_object() {
-                let u = obj.get("url").and_then(Value::as_str).unwrap_or("");
-                let n = obj.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| file_name(u));
+                let u = obj.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+                let n = obj.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| file_name(&u));
                 (u, n)
             } else {
                 continue;
             };
-            if url.is_empty() { continue; }
+            if target_url.is_empty() { continue; }
             let dest = media_dir.join(&name);
-            match download_file(token, url, &dest) {
+            match download_file(token, &target_url, &dest) {
                 Ok(bytes) => downloaded.push(json!({"name": name, "path": dest.to_string_lossy(), "bytes": bytes})),
-                Err(e) => downloaded.push(json!({"name": name, "url": url, "error": e})),
+                Err(e) => downloaded.push(json!({"name": name, "url": target_url, "error": e})),
             }
         }
     }
-    let id = cmd.get("id").cloned().unwrap_or(Value::Null);
+
     // Screenshot ergonomics: `render.frame` with a relative path is redirected into the
     // app's data dir and the file is auto-uploaded after a successful render.
     let mut render_path: Option<PathBuf> = None;
@@ -126,11 +136,15 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
             }
         }
     }
-    let response = if cmd.get("relay").is_some() {
+
+    let response = if cmd.is_null() {
+        json!({"ok": true, "result": "download_only"})
+    } else if cmd.get("relay").is_some() {
         json!({"ok": true, "result": {"pong": true, "version": env!("CARGO_PKG_VERSION")}})
     } else {
         forward_to_control(&cmd)
     };
+
     let mut uploads = Vec::new();
     if let Some(p) = render_path.filter(|_| response.get("ok").and_then(Value::as_bool).unwrap_or(false)) {
         match upload_artifact(token, &p) {
@@ -146,6 +160,7 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
             }
         }
     }
+
     let mut reply = json!({"reply": {"id": id, "response": scrub_big(response)}});
     if !uploads.is_empty() {
         reply["reply"]["uploads"] = json!(uploads);
@@ -153,22 +168,20 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
     if !downloaded.is_empty() {
         reply["reply"]["downloads"] = json!(downloaded);
     }
-    let body = reply.to_string();
-    let body = if body.len() > MAX_COMMENT { format!("{}…(truncated)", &body[..MAX_COMMENT]) } else { body };
-    match gh(token, "POST", &format!("/repos/{REPO}/issues/{ISSUE}/comments"), Some(json!({"body": body}))) {
-        Ok(_) => log::info!("relay: replied"),
-        Err(e) => log::warn!("relay: reply failed: {e}"),
+
+    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments");
+    if let Err(e) = gh(token, "POST", &path, Some(reply)) {
+        log::warn!("relay: could not post reply: {e}");
     }
 }
 
-/// Huge inline payloads (base64 frames) don't belong in comments; drop them with a note.
 fn scrub_big(mut v: Value) -> Value {
-    if let Some(r) = v.get_mut("result").and_then(Value::as_object_mut) {
-        if let Some(png) = r.get("png").and_then(Value::as_str) {
-            let len = png.len();
-            if len > 4000 {
-                r.remove("png");
-                r.insert("png_dropped".into(), json!(format!("{len} chars; re-request with write+upload")));
+    if let Some(obj) = v.get_mut("result").and_then(Value::as_object_mut) {
+        if let Some(Value::String(b64)) = obj.get("png_base64") {
+            let len = b64.len();
+            if len > 500 {
+                obj.remove("png_base64");
+                obj.insert("png_dropped".into(), json!(format!("{len} chars; re-request with `write: true` to save to disk")));
             }
         }
     }
@@ -176,27 +189,36 @@ fn scrub_big(mut v: Value) -> Value {
 }
 
 fn forward_to_control(cmd: &Value) -> Value {
-    let line = cmd.to_string() + "\n";
-    let run = || -> Result<String, String> {
-        let mut s = TcpStream::connect(("127.0.0.1", 9877)).map_err(|e| format!("control server: {e}"))?;
-        s.set_read_timeout(Some(Duration::from_secs(65))).ok();
-        s.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-        let mut reply = String::new();
-        BufReader::new(s).read_line(&mut reply).map_err(|e| e.to_string())?;
-        Ok(reply)
+    let mut stream = match TcpStream::connect(("127.0.0.1", 9877)) {
+        Ok(s) => s,
+        Err(e) => return json!({"ok": false, "error": format!("cannot reach control server: {e}")}),
     };
-    match run() {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| json!({"ok": false, "error": "bad reply", "raw": text})),
-        Err(e) => json!({"ok": false, "error": e}),
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let mut line = match serde_json::to_string(cmd) {
+        Ok(s) => s,
+        Err(e) => return json!({"ok": false, "error": format!("serialize error: {e}")}),
+    };
+    line.push('\n');
+    if let Err(e) = stream.write_all(line.as_bytes()) {
+        return json!({"ok": false, "error": format!("write error: {e}")});
+    }
+    let mut reader = BufReader::new(stream);
+    let mut resp_line = String::new();
+    match reader.read_line(&mut resp_line) {
+        Ok(0) => json!({"ok": false, "error": "control server closed connection"}),
+        Ok(_) => serde_json::from_str(&resp_line).unwrap_or_else(|e| {
+            json!({"ok": false, "error": format!("bad json from control: {e}; raw: {resp_line}")})
+        }),
+        Err(e) => json!({"ok": false, "error": format!("read error: {e}")}),
     }
 }
 
 fn upload_artifact(token: &str, path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
-    let rel = artifacts_release(token)?;
-    let rel_id = rel["id"].as_u64().ok_or("release id missing")?;
+    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let rel_id = ensure_artifacts_release(token)?;
     let name = format!("{}-{}", unix_ms(), file_name(path.to_str().unwrap_or("f")));
     let url = format!("https://uploads.github.com/repos/{REPO}/releases/{rel_id}/assets?name={name}");
+
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))
         .build()
@@ -206,22 +228,63 @@ fn upload_artifact(token: &str, path: &Path) -> Result<String, String> {
         .header("Authorization", &format!("Bearer {token}"))
         .header("Accept", "application/vnd.github+json")
         .header("Content-Type", "application/octet-stream")
+        .header("User-Agent", "effectcraft-android")
         .send(&bytes[..])
         .map_err(|e| e.to_string())?;
+
     let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
     v["browser_download_url"].as_str().map(str::to_string).ok_or_else(|| "no download url".into())
 }
 
-fn artifacts_release(token: &str) -> Result<Value, String> {
-    match gh(token, "GET", &format!("/repos/{REPO}/releases/tags/{ARTIFACTS_TAG}"), None) {
-        Ok(v) => Ok(v),
-        Err(_) => gh(
-            token,
-            "POST",
-            &format!("/repos/{REPO}/releases"),
-            Some(json!({"tag_name": ARTIFACTS_TAG, "name": "Relay artifacts", "body": "Files uploaded by the phone relay."})),
-        ),
+fn ensure_artifacts_release(token: &str) -> Result<u64, String> {
+    let path = format!("/repos/{REPO}/releases/tags/{ARTIFACTS_TAG}");
+    if let Ok(v) = gh(token, "GET", &path, None) {
+        if let Some(id) = v["id"].as_u64() {
+            return Ok(id);
+        }
     }
+    let create_path = format!("/repos/{REPO}/releases");
+    let body = json!({
+        "tag_name": ARTIFACTS_TAG,
+        "name": "Relay artifacts",
+        "body": "Files rendered or uploaded by EffectCraft Android relay."
+    });
+    let v = gh(token, "POST", &create_path, Some(body))?;
+    v["id"].as_u64().ok_or_else(|| "create release did not return id".into())
+}
+
+fn resolve_release_asset(token: &str, name: &str) -> Result<String, String> {
+    let path = format!("/repos/{REPO}/releases/tags/{ARTIFACTS_TAG}");
+    let rel = gh(token, "GET", &path, None)?;
+    let assets = rel.get("assets").and_then(Value::as_array).ok_or_else(|| "no assets in release".to_string())?;
+    for a in assets {
+        if a.get("name").and_then(Value::as_str) == Some(name) {
+            if let Some(u) = a.get("url").and_then(Value::as_str) {
+                return Ok(u.to_string());
+            }
+        }
+    }
+    Err(format!("asset `{name}` not found in artifacts release"))
+}
+
+fn download_file(token: &str, url: &str, dest: &Path) -> Result<u64, String> {
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into();
+    let mut req = agent.get(url).header("User-Agent", "effectcraft-android");
+    if url.contains("github.com") || url.contains("githubusercontent.com") {
+        req = req.header("Authorization", &format!("Bearer {token}"))
+                 .header("Accept", "application/octet-stream");
+    }
+    let mut resp = req.call().map_err(|e| format!("http get error: {e}"))?;
+    let mut reader = resp.into_body().into_reader();
+    let mut file = std::fs::File::create(dest).map_err(|e| format!("file create error: {e}"))?;
+    let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("copy error: {e}"))?;
+    Ok(bytes)
 }
 
 fn latest_comment_id(token: &str) -> Option<u64> {
@@ -258,13 +321,6 @@ fn gh(token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Valu
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "effectcraft-android")
             .send_json(&b),
-        (_, None) => agent
-            .get(&url)
-            .header("Authorization", &auth)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "effectcraft-android")
-            .call(),
     };
     match resp {
         Ok(mut r) => r.body_mut().read_json().map_err(|e| e.to_string()),
@@ -279,25 +335,4 @@ fn file_name(p: &str) -> String {
 
 fn unix_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-}
-
-
-fn download_file(token: &str, url: &str, dest: &Path) -> Result<u64, String> {
-    if let Some(parent) = dest.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
-        .build()
-        .into();
-    let mut req = agent.get(url).header("User-Agent", "jadecraft-relay/0.1");
-    if url.contains("github.com") || url.contains("githubusercontent.com") {
-        req = req.header("Authorization", &format!("Bearer {token}"))
-                 .header("Accept", "application/octet-stream");
-    }
-    let mut resp = req.send_empty().map_err(|e| format!("http get error: {e}"))?;
-    let mut reader = resp.into_body().into_reader();
-    let mut file = std::fs::File::create(dest).map_err(|e| format!("file create error: {e}"))?;
-    let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("copy error: {e}"))?;
-    Ok(bytes)
 }
