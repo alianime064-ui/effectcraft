@@ -22,7 +22,7 @@ android_logger = "0.15"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The control channel (JSON-lines on 127.0.0.1) and the agent relay (GitHub HTTPS polling).
 serde_json = { workspace = true }
-ureq = { version = "3", features = ["json", "tls-rustls"] }
+ureq = { version = "3", features = ["json"] }
 
 [package.metadata.android]
 package = "ai.storyteller.effectcraft"
