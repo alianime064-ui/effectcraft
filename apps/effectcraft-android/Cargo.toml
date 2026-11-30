@@ -21,10 +21,12 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 package = "ai.storyteller.effectcraft"
 apk_label = "EffectCraft"
 build_targets = ["aarch64-linux-android"]
-target_sdk_version = 34
-min_sdk_version = 26
 fullscreen = true
 resizeable_activity = true
+
+[package.metadata.android.sdk]
+target_sdk_version = 34
+min_sdk_version = 26
 
 [[package.metadata.android.uses_feature]]
 name = "android.hardware.vulkan.version"
