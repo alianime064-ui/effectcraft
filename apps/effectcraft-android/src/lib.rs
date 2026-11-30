@@ -35,7 +35,11 @@ fn android_main(app: AndroidApp) {
             Ok(Box::new(effectcraft_ui_egui::EffectcraftApp::new(session)))
         }),
     );
-    if let Err(e) = result {
-        log::error!("eframe exited: {e}");
+    match &result {
+        Ok(()) => log::info!("eframe exited cleanly; ending process"),
+        Err(e) => log::error!("eframe exited: {e}"),
     }
+    // winit can only create one EventLoop per process, and Android may relaunch
+    // the activity in the SAME process. Exit so the next launch starts fresh.
+    std::process::exit(if result.is_ok() { 0 } else { 1 });
 }
