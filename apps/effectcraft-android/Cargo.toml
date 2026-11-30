@@ -12,11 +12,17 @@ crate-type = ["cdylib"]
 effectcraft-ui-egui = { workspace = true }
 effectcraft-host = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu"] }
+egui = { workspace = true }
 log = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The control channel (JSON-lines on 127.0.0.1) and the agent relay (GitHub HTTPS polling).
+serde_json = { workspace = true }
+ureq = { version = "3", features = ["json", "tls-rustls"] }
 
 [package.metadata.android]
 package = "ai.storyteller.effectcraft"

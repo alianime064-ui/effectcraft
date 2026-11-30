@@ -7,6 +7,9 @@
 
 use android_activity::AndroidApp;
 
+mod control_server;
+mod relay;
+
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     android_logger::init_once(
@@ -26,13 +29,21 @@ fn android_main(app: AndroidApp) {
         cn.instance_descriptor.backends =
             eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
     }
+    let data_dir = app.internal_data_path();
     options.android_app = Some(app);
+    // Always-on agent control channel (loopback JSON-lines, fixed port) so the
+    // relay — or adb forward — can drive the app. Requests run on the UI thread
+    // between frames, exactly like the desktop `--control` server.
     let result = eframe::run_native(
         "EffectCraft",
         options,
         Box::new(move |cc| {
             effectcraft_ui_egui::framework::install(&cc.egui_ctx)?;
-            Ok(Box::new(effectcraft_ui_egui::EffectcraftApp::new(session)))
+            let rx = control_server::start(9877, cc.egui_ctx.clone());
+            let mut app = effectcraft_ui_egui::EffectcraftApp::new(session);
+            app = app.with_control(rx);
+            relay::spawn(data_dir);
+            Ok(Box::new(app))
         }),
     );
     match &result {
