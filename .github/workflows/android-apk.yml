@@ -1,0 +1,37 @@
+name: android-apk
+on:
+  push:
+    branches: [main]
+    paths: ['apps/effectcraft-android/**', 'crates/**', '.github/workflows/android-apk.yml', 'Cargo.toml', 'Cargo.lock']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "platforms;android-34" "build-tools;34.0.0"
+          echo "NDK=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Build APK
+        run: |
+          set -o pipefail
+          export PATH="$(sh scripts/android/ndk-env.sh):$PATH"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$PWD/scripts/android/ndk-link.sh"
+          cargo apk build --release -p effectcraft-android 2>&1 | tail -60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: effectcraft-android-apk
+          path: target/release/apk/effectcraft-android.apk
+          if-no-files-found: error
