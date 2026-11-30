@@ -73,14 +73,36 @@ fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Resul
         *last_seen = id;
         let body = c["body"].as_str().unwrap_or("");
         let Ok(msg) = serde_json::from_str::<Value>(body) else { continue };
-        if let Some(cmd) = msg.get("cmd") {
-            handle_command(token, data_dir, cmd.clone(), msg.get("upload").cloned());
+        if msg.get("cmd").is_some() || msg.get("download").is_some() {
+            let cmd = msg.get("cmd").cloned().unwrap_or(serde_json::Value::Null);
+            handle_command(token, data_dir, cmd, msg.get("upload").cloned(), msg.get("download").cloned());
         }
     }
     Ok(())
 }
 
-fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: Option<Value>) {
+fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: Option<Value>, download: Option<Value>) {
+    let mut downloaded = Vec::new();
+    if let (Some(dir), Some(list)) = (data_dir, download.and_then(|d| d.as_array().cloned())) {
+        let media_dir = dir.join("media");
+        for item in list {
+            let (url, name) = if let Some(s) = item.as_str() {
+                (s, file_name(s))
+            } else if let Some(obj) = item.as_object() {
+                let u = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                let n = obj.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| file_name(u));
+                (u, n)
+            } else {
+                continue;
+            };
+            if url.is_empty() { continue; }
+            let dest = media_dir.join(&name);
+            match download_file(token, url, &dest) {
+                Ok(bytes) => downloaded.push(json!({"name": name, "path": dest.to_string_lossy(), "bytes": bytes})),
+                Err(e) => downloaded.push(json!({"name": name, "url": url, "error": e})),
+            }
+        }
+    }
     let id = cmd.get("id").cloned().unwrap_or(Value::Null);
     // Screenshot ergonomics: `render.frame` with a relative path is redirected into the
     // app's data dir and the file is auto-uploaded after a successful render.
@@ -127,6 +149,9 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
     let mut reply = json!({"reply": {"id": id, "response": scrub_big(response)}});
     if !uploads.is_empty() {
         reply["reply"]["uploads"] = json!(uploads);
+    }
+    if !downloaded.is_empty() {
+        reply["reply"]["downloads"] = json!(downloaded);
     }
     let body = reply.to_string();
     let body = if body.len() > MAX_COMMENT { format!("{}…(truncated)", &body[..MAX_COMMENT]) } else { body };
@@ -254,4 +279,25 @@ fn file_name(p: &str) -> String {
 
 fn unix_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+
+fn download_file(token: &str, url: &str, dest: &Path) -> Result<u64, String> {
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into();
+    let mut req = agent.get(url).header("User-Agent", "jadecraft-relay/0.1");
+    if url.contains("github.com") || url.contains("githubusercontent.com") {
+        req = req.header("Authorization", &format!("Bearer {token}"))
+                 .header("Accept", "application/octet-stream");
+    }
+    let mut resp = req.send_empty().map_err(|e| format!("http get error: {e}"))?;
+    let mut reader = resp.into_body().into_reader();
+    let mut file = std::fs::File::create(dest).map_err(|e| format!("file create error: {e}"))?;
+    let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("copy error: {e}"))?;
+    Ok(bytes)
 }
