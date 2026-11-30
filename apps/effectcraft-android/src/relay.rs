@@ -37,7 +37,7 @@ pub fn spawn(data_dir: Option<PathBuf>) {
 }
 
 fn run(data_dir: Option<PathBuf>, token: String) {
-    let state_path = data_dir.map(|d| d.join("relay_state"));
+    let state_path = data_dir.as_ref().map(|d| d.join("relay_state"));
     // Never replay history: without state, start at the newest comment.
     let mut last_seen: u64 = state_path
         .as_ref()
@@ -45,7 +45,7 @@ fn run(data_dir: Option<PathBuf>, token: String) {
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or_else(|| latest_comment_id(&token).unwrap_or(0));
     loop {
-        match poll_once(&token, &mut last_seen) {
+        match poll_once(&token, data_dir.as_deref(), &mut last_seen) {
             Ok(()) => {
                 if let Some(p) = &state_path {
                     let _ = std::fs::write(p, last_seen.to_string());
@@ -57,7 +57,7 @@ fn run(data_dir: Option<PathBuf>, token: String) {
     }
 }
 
-fn poll_once(token: &str, last_seen: &mut u64) -> Result<(), String> {
+fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Result<(), String> {
     let comments = gh(
         token,
         "GET",
@@ -74,20 +74,48 @@ fn poll_once(token: &str, last_seen: &mut u64) -> Result<(), String> {
         let body = c["body"].as_str().unwrap_or("");
         let Ok(msg) = serde_json::from_str::<Value>(body) else { continue };
         if let Some(cmd) = msg.get("cmd") {
-            handle_command(token, cmd.clone(), msg.get("upload").cloned());
+            handle_command(token, data_dir, cmd.clone(), msg.get("upload").cloned());
         }
     }
     Ok(())
 }
 
-fn handle_command(token: &str, cmd: Value, upload: Option<Value>) {
+fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: Option<Value>) {
     let id = cmd.get("id").cloned().unwrap_or(Value::Null);
+    // Screenshot ergonomics: `render.frame` with a relative path is redirected into the
+    // app's data dir and the file is auto-uploaded after a successful render.
+    let mut render_path: Option<PathBuf> = None;
+    if cmd.get("method").and_then(Value::as_str) == Some("render.frame") {
+        if let Some(dir) = data_dir {
+            let dir = dir.join("relay_shots");
+            let _ = std::fs::create_dir_all(&dir);
+            let name = cmd
+                .pointer("/params/path")
+                .and_then(Value::as_str)
+                .map(file_name)
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("frame-{}.png", unix_ms()));
+            let p = dir.join(name);
+            if let Some(params) = cmd.get_mut("params").and_then(Value::as_object_mut) {
+                params.insert("path".into(), json!(p.to_string_lossy()));
+                params.insert("write".into(), json!(true));
+                params.remove("base64");
+                render_path = Some(p);
+            }
+        }
+    }
     let response = if cmd.get("relay").is_some() {
         json!({"ok": true, "result": {"pong": true, "version": env!("CARGO_PKG_VERSION")}})
     } else {
         forward_to_control(&cmd)
     };
     let mut uploads = Vec::new();
+    if let Some(p) = render_path.filter(|_| response.get("ok").and_then(Value::as_bool).unwrap_or(false)) {
+        match upload_artifact(token, &p) {
+            Ok(url) => uploads.push(json!({"name": file_name(&p.to_string_lossy()), "url": url})),
+            Err(e) => uploads.push(json!({"name": file_name(&p.to_string_lossy()), "error": e})),
+        }
+    }
     if let Some(list) = upload.and_then(|u| u.as_array().cloned()) {
         for p in list.iter().filter_map(Value::as_str) {
             match upload_artifact(token, Path::new(p)) {
