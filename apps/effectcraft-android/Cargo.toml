@@ -26,7 +26,7 @@ min_sdk_version = 26
 fullscreen = true
 resizeable_activity = true
 
-[package.metadata.android.uses_feature]
+[[package.metadata.android.uses_feature]]
 name = "android.hardware.vulkan.version"
 required = false
 
