@@ -38,7 +38,7 @@ pub fn spawn(data_dir: Option<PathBuf>) {
             let mut last_seen = match latest_comment_id(token) {
                 Some(id) => {
                     log::info!("relay: initialized last_seen={id}");
-                    id
+                    id.saturating_sub(1)
                 }
                 None => {
                     log::warn!("relay: could not read initial comments; starting from 0");
@@ -56,7 +56,7 @@ pub fn spawn(data_dir: Option<PathBuf>) {
 }
 
 fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Result<(), String> {
-    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments?per_page=100&since={}", last_seen);
+    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments?per_page=100");
     let comments = gh(token, "GET", &path, None)?;
     let Some(arr) = comments.as_array() else {
         return Ok(());
