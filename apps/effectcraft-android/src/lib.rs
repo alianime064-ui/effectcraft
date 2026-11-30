@@ -7,7 +7,7 @@
 
 use android_activity::AndroidApp;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     log::info!("effectcraft android {}: starting", env!("CARGO_PKG_VERSION"));
     let session = effectcraft_host::session();
