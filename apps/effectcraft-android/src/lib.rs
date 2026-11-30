@@ -20,6 +20,11 @@ fn android_main(app: AndroidApp) {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    // Emulators ship a broken GLES window-surface path for wgpu; real devices
+    // all have Vulkan. Prefer Vulkan explicitly.
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut cn) = options.wgpu_options.wgpu_setup {
+        cn.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN;
+    }
     options.android_app = Some(app);
     let result = eframe::run_native(
         "EffectCraft",
