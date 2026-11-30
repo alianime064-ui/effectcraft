@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fullscreen dark theme with the brand splash as the window background:
+         Android shows it instantly at launch while the Rust side initializes. -->
+    <style name="EffectCraftSplash" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/splash</item>
+        <!-- Android 12+ system splash: dark background behind the app icon. -->
+        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
+    </style>
+</resources>

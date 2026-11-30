@@ -28,8 +28,13 @@ ureq = { version = "3", features = ["json"] }
 package = "ai.storyteller.effectcraft"
 apk_label = "EffectCraft"
 build_targets = ["aarch64-linux-android"]
-fullscreen = true
+# Brand resources: launcher icon mipmaps + splash theme (windowBackground).
+resources = "res"
 resizeable_activity = true
+
+[package.metadata.android.application]
+icon = "@mipmap/ic_launcher"
+theme = "@style/EffectCraftSplash"
 
 [package.metadata.android.sdk]
 target_sdk_version = 34
