@@ -280,7 +280,7 @@ fn download_file(token: &str, url: &str, dest: &Path) -> Result<u64, String> {
         req = req.header("Authorization", &format!("Bearer {token}"))
                  .header("Accept", "application/octet-stream");
     }
-    let mut resp = req.call().map_err(|e| format!("http get error: {e}"))?;
+    let resp = req.call().map_err(|e| format!("http get error: {e}"))?;
     let mut reader = resp.into_body().into_reader();
     let mut file = std::fs::File::create(dest).map_err(|e| format!("file create error: {e}"))?;
     let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("copy error: {e}"))?;
@@ -321,6 +321,13 @@ fn gh(token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Valu
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "effectcraft-android")
             .send_json(&b),
+        (_, None) => agent
+            .post(&url)
+            .header("Authorization", &auth)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "effectcraft-android")
+            .call(),
     };
     match resp {
         Ok(mut r) => r.body_mut().read_json().map_err(|e| e.to_string()),
