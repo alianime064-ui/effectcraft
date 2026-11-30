@@ -321,8 +321,15 @@ fn gh(token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Valu
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "effectcraft-android")
             .send_json(&b),
-        (_, None) => agent
+        ("POST", None) => agent
             .post(&url)
+            .header("Authorization", &auth)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "effectcraft-android")
+            .send_empty(),
+        (_, None) => agent
+            .get(&url)
             .header("Authorization", &auth)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
