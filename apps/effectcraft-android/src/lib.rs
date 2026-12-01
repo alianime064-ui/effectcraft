@@ -43,6 +43,20 @@ fn android_main(app: AndroidApp) {
         session.autosave.background = true;
         session.load_settings();
 
+        let renders_dir = dir.join("renders");
+        let _ = std::fs::create_dir_all(&renders_dir);
+        if session.prefs.export.default_output_folder.is_empty() {
+            session.prefs.export.default_output_folder = renders_dir.to_string_lossy().into_owned();
+        }
+
+        let plugins_dir = profile_dir.join(effectcraft_engine::commands::PLUGINS_DIR);
+        if plugins_dir.is_dir() {
+            let _ = session.execute("effect.plugins.load", json!({"folder": plugins_dir.to_string_lossy()}));
+            if let Err(e) = session.execute("library.loadInstalled", json!({})) {
+                log::warn!("plug-in library: {e}");
+            }
+        }
+
         let fonts_dir = dir.join("fonts");
         let _ = std::fs::create_dir_all(&fonts_dir);
         std::thread::spawn(move || {

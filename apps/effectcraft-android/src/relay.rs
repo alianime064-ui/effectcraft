@@ -207,10 +207,11 @@ fn handle_command(
         }
     }
 
-    // Screenshot ergonomics: `render.frame` with a relative path is redirected into the
-    // app's data dir and the file is auto-uploaded after a successful render.
+    // Screenshot ergonomics: `render.frame` and `ui.screenshot` with relative paths are redirected
+    // into the app's `relay_shots` dir and auto-uploaded after a successful render.
     let mut render_path: Option<PathBuf> = None;
-    if cmd.get("method").and_then(Value::as_str) == Some("render.frame") {
+    let method = cmd.get("method").and_then(Value::as_str).unwrap_or("");
+    if method == "render.frame" || method == "ui.screenshot" {
         if let Some(dir) = data_dir {
             let dir = dir.join("relay_shots");
             let _ = std::fs::create_dir_all(&dir);
@@ -219,12 +220,14 @@ fn handle_command(
                 .and_then(Value::as_str)
                 .map(file_name)
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| format!("frame-{}.png", unix_ms()));
+                .unwrap_or_else(|| format!("shot-{}.png", unix_ms()));
             let p = dir.join(name);
             if let Some(params) = cmd.get_mut("params").and_then(Value::as_object_mut) {
                 params.insert("path".into(), json!(p.to_string_lossy()));
-                params.insert("write".into(), json!(true));
-                params.remove("base64");
+                if method == "render.frame" {
+                    params.insert("write".into(), json!(true));
+                    params.remove("base64");
+                }
                 render_path = Some(p);
             }
         }
@@ -232,25 +235,86 @@ fn handle_command(
 
     let response = if cmd.is_null() {
         json!({"ok": true, "result": "download_only"})
-    } else if cmd.get("relay").is_some() {
-        json!({"ok": true, "result": {"pong": true, "version": env!("CARGO_PKG_VERSION")}})
+    } else if let Some(relay_action) = cmd.get("relay").and_then(Value::as_str) {
+        handle_relay_action(data_dir, relay_action, &cmd)
     } else {
         diagnostics::add_breadcrumb(format!("Forwarding RPC method {:?} to 127.0.0.1:9877", cmd.get("method")));
         forward_to_control(&cmd)
     };
 
-    let mut uploads = Vec::new();
-    if let Some(p) = render_path.filter(|_| response.get("ok").and_then(Value::as_bool).unwrap_or(false)) {
-        match upload_artifact(token, &p) {
-            Ok(url) => uploads.push(json!({"name": file_name(&p.to_string_lossy()), "url": url})),
-            Err(e) => uploads.push(json!({"name": file_name(&p.to_string_lossy()), "error": e})),
+    // Auto-update active_project.txt when a project is saved or opened
+    if response.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        if let Some(dir) = data_dir {
+            let is_engine_exec = cmd.get("method").and_then(Value::as_str) == Some("engine.execute");
+            let inner_id = cmd.pointer("/params/id").and_then(Value::as_str).unwrap_or("");
+            if is_engine_exec && (inner_id == "file.save" || inner_id == "file.saveAs" || inner_id == "file.open") {
+                let saved_p = response.pointer("/result/path").and_then(Value::as_str)
+                    .or_else(|| cmd.pointer("/params/params/path").and_then(Value::as_str));
+                if let Some(p) = saved_p {
+                    let ptr_file = dir.join("active_project.txt");
+                    let _ = std::fs::write(ptr_file, p);
+                    diagnostics::add_breadcrumb(format!("Updated active_project.txt -> {p}"));
+                }
+            }
         }
     }
+
+    let mut uploads = Vec::new();
+    let mut uploaded_paths = std::collections::HashSet::new();
+
+    // Auto-upload single frame/screenshot
+    if let Some(p) = render_path.filter(|_| response.get("ok").and_then(Value::as_bool).unwrap_or(false)) {
+        if p.exists() {
+            let bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            match upload_artifact(token, &p) {
+                Ok(url) => {
+                    uploads.push(json!({"name": file_name(&p.to_string_lossy()), "url": url, "bytes": bytes}));
+                    uploaded_paths.insert(p.to_string_lossy().into_owned());
+                }
+                Err(e) => uploads.push(json!({"name": file_name(&p.to_string_lossy()), "error": e})),
+            }
+        }
+    }
+
+    // Auto-upload finished RenderQueue MP4 outputs
+    let is_render_exec = cmd.get("method").and_then(Value::as_str) == Some("engine.execute")
+        && cmd.pointer("/params/id").and_then(Value::as_str) == Some("renderQueue.render");
+    if is_render_exec && response.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        if let Some(items) = response.pointer("/result/items").and_then(Value::as_array) {
+            for item in items {
+                let out_str = item.get("last_output").and_then(Value::as_str)
+                    .or_else(|| item.get("outputPath").and_then(Value::as_str));
+                if let Some(out_p) = out_str {
+                    let path_obj = Path::new(out_p);
+                    if path_obj.exists() && !uploaded_paths.contains(out_p) {
+                        let bytes = std::fs::metadata(path_obj).map(|m| m.len()).unwrap_or(0);
+                        diagnostics::add_breadcrumb(format!("Auto-uploading render master {out_p} ({bytes} bytes)"));
+                        match upload_artifact(token, path_obj) {
+                            Ok(url) => {
+                                uploads.push(json!({"name": file_name(out_p), "url": url, "bytes": bytes}));
+                                uploaded_paths.insert(out_p.to_string());
+                            }
+                            Err(e) => uploads.push(json!({"name": file_name(out_p), "error": e})),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Explicit uploads
     if let Some(list) = upload.and_then(|u| u.as_array().cloned()) {
         for p in list.iter().filter_map(Value::as_str) {
-            match upload_artifact(token, Path::new(p)) {
-                Ok(url) => uploads.push(json!({"name": file_name(p), "url": url})),
-                Err(e) => uploads.push(json!({"name": file_name(p), "error": e})),
+            if !uploaded_paths.contains(p) {
+                let path_obj = Path::new(p);
+                let bytes = std::fs::metadata(path_obj).map(|m| m.len()).unwrap_or(0);
+                match upload_artifact(token, path_obj) {
+                    Ok(url) => {
+                        uploads.push(json!({"name": file_name(p), "url": url, "bytes": bytes}));
+                        uploaded_paths.insert(p.to_string());
+                    }
+                    Err(e) => uploads.push(json!({"name": file_name(p), "error": e})),
+                }
             }
         }
     }
@@ -269,6 +333,73 @@ fn handle_command(
         log::warn!("relay: could not post reply: {e}");
     } else {
         diagnostics::add_breadcrumb("Reply posted successfully to GitHub");
+    }
+}
+
+fn handle_relay_action(data_dir: Option<&Path>, action: &str, cmd: &Value) -> Value {
+    match action {
+        "ping" => json!({"ok": true, "result": {"pong": true, "version": env!("CARGO_PKG_VERSION")}}),
+        "ls" => {
+            let Some(dir) = data_dir else {
+                return json!({"ok": false, "error": "data_dir not available"});
+            };
+            let subdir = cmd.get("subdir").and_then(Value::as_str).unwrap_or("");
+            if subdir.contains("..") {
+                return json!({"ok": false, "error": "path traversal rejected"});
+            }
+            let target = if subdir.is_empty() { dir.to_path_buf() } else { dir.join(subdir) };
+            if !target.exists() {
+                return json!({"ok": true, "result": {"entries": [], "path": target.to_string_lossy()}});
+            }
+            let mut entries = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&target) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let is_dir = p.is_dir();
+                    let bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    entries.push(json!({
+                        "name": name,
+                        "path": p.to_string_lossy(),
+                        "bytes": bytes,
+                        "is_dir": is_dir,
+                    }));
+                }
+            }
+            json!({"ok": true, "result": {"entries": entries, "path": target.to_string_lossy()}})
+        }
+        "rm" => {
+            let Some(dir) = data_dir else {
+                return json!({"ok": false, "error": "data_dir not available"});
+            };
+            let Some(paths) = cmd.get("paths").and_then(Value::as_array) else {
+                return json!({"ok": false, "error": "missing paths array"});
+            };
+            let mut removed = Vec::new();
+            for p_val in paths {
+                let Some(rel_p) = p_val.as_str() else { continue };
+                if rel_p.contains("..") || rel_p.starts_with('/') {
+                    removed.push(json!({"path": rel_p, "error": "unsafe path rejected"}));
+                    continue;
+                }
+                let target = dir.join(rel_p);
+                if target.exists() {
+                    let res = if target.is_dir() {
+                        std::fs::remove_dir_all(&target)
+                    } else {
+                        std::fs::remove_file(&target)
+                    };
+                    match res {
+                        Ok(()) => removed.push(json!({"path": rel_p, "removed": true})),
+                        Err(e) => removed.push(json!({"path": rel_p, "error": e.to_string()})),
+                    }
+                } else {
+                    removed.push(json!({"path": rel_p, "removed": false, "error": "not found"}));
+                }
+            }
+            json!({"ok": true, "result": {"removed": removed}})
+        }
+        other => json!({"ok": false, "error": format!("unknown relay action: {other}")}),
     }
 }
 
@@ -301,7 +432,8 @@ fn forward_to_control(cmd: &Value) -> Value {
         Ok(s) => s,
         Err(e) => return json!({"ok": false, "error": format!("serialize error: {e}")}),
     };
-    line.push('\n');
+    line.push('
+');
     if let Err(e) = stream.write_all(line.as_bytes()) {
         return json!({"ok": false, "error": format!("write error: {e}")});
     }
