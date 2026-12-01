@@ -210,7 +210,7 @@ fn handle_command(
     // Screenshot ergonomics: `render.frame` and `ui.screenshot` with relative paths are redirected
     // into the app's `relay_shots` dir and auto-uploaded after a successful render.
     let mut render_path: Option<PathBuf> = None;
-    let method = cmd.get("method").and_then(Value::as_str).unwrap_or("");
+    let method = cmd.get("method").and_then(Value::as_str).unwrap_or("").to_string();
     if method == "render.frame" || method == "ui.screenshot" {
         if let Some(dir) = data_dir {
             let dir = dir.join("relay_shots");
@@ -432,8 +432,7 @@ fn forward_to_control(cmd: &Value) -> Value {
         Ok(s) => s,
         Err(e) => return json!({"ok": false, "error": format!("serialize error: {e}")}),
     };
-    line.push('
-');
+    line.push('\n');
     if let Err(e) = stream.write_all(line.as_bytes()) {
         return json!({"ok": false, "error": format!("write error: {e}")});
     }

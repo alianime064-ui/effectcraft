@@ -38,7 +38,7 @@ fn android_main(app: AndroidApp) {
         let _ = effectcraft_host::app_dirs::set_profile_root(profile_dir.clone());
         let _ = effectcraft_engine::render::disk_cache::set_profile_root(profile_dir.clone());
 
-        session.config = Some(std::sync::Arc::new(effectcraft_engine::config::DirConfig::new(profile_dir)));
+        session.config = Some(std::sync::Arc::new(effectcraft_engine::config::DirConfig::new(profile_dir.clone())));
         session.check_footage_on_open = true;
         session.autosave.background = true;
         session.load_settings();
