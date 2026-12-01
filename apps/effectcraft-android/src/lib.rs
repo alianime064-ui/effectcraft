@@ -8,6 +8,7 @@
 use android_activity::AndroidApp;
 
 mod control_server;
+pub mod diagnostics;
 mod relay;
 
 #[unsafe(no_mangle)]
@@ -17,6 +18,10 @@ fn android_main(app: AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("effectcraft"),
     );
+    let data_dir = app.internal_data_path();
+    diagnostics::init(data_dir.clone());
+    diagnostics::add_breadcrumb("EffectCraft Android engine starting");
+    
     log::info!("effectcraft android {}: starting", env!("CARGO_PKG_VERSION"));
     let session = effectcraft_host::session();
     let mut options = eframe::NativeOptions {
@@ -29,7 +34,6 @@ fn android_main(app: AndroidApp) {
         cn.instance_descriptor.backends =
             eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
     }
-    let data_dir = app.internal_data_path();
     options.android_app = Some(app);
     // Always-on agent control channel (loopback JSON-lines, fixed port) so the
     // relay — or adb forward — can drive the app. Requests run on the UI thread
@@ -47,10 +51,14 @@ fn android_main(app: AndroidApp) {
         }),
     );
     match &result {
-        Ok(()) => log::info!("eframe exited cleanly; ending process"),
-        Err(e) => log::error!("eframe exited: {e}"),
+        Ok(()) => {
+            diagnostics::add_breadcrumb("eframe exited cleanly");
+            log::info!("eframe exited cleanly; ending process");
+        }
+        Err(e) => {
+            diagnostics::add_breadcrumb(format!("eframe exited with error: {e}"));
+            log::error!("eframe exited: {e}");
+        }
     }
-    // winit can only create one EventLoop per process, and Android may relaunch
-    // the activity in the SAME process. Exit so the next launch starts fresh.
     std::process::exit(if result.is_ok() { 0 } else { 1 });
 }

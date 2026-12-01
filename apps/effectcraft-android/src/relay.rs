@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use crate::diagnostics;
 
 const REPO: &str = match option_env!("EC_RELAY_REPO") {
     Some(r) => r,
@@ -31,6 +32,7 @@ pub fn spawn(data_dir: Option<PathBuf>) {
         log::info!("relay: EC_RELAY_TOKEN empty; relay disabled");
         return;
     }
+    diagnostics::add_breadcrumb("Relay background thread spawned");
     log::info!("relay: starting polling loop for repo {REPO} issue #{ISSUE}");
     std::thread::Builder::new()
         .name("ec-relay".into())
@@ -47,6 +49,7 @@ pub fn spawn(data_dir: Option<PathBuf>) {
             };
             loop {
                 if let Err(e) = poll_once(token, data_dir.as_deref(), &mut last_seen) {
+                    diagnostics::add_breadcrumb(format!("relay poll error: {e}"));
                     log::warn!("relay: poll error: {e}");
                 }
                 std::thread::sleep(POLL);
@@ -56,6 +59,17 @@ pub fn spawn(data_dir: Option<PathBuf>) {
 }
 
 fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Result<(), String> {
+    // Flush any pending crash reports
+    if let Some(dir) = data_dir {
+        for (path, crash_report) in diagnostics::collect_unsent_crashes(dir) {
+            let body_str = serde_json::to_string(&json!({
+                "diagnostic_report": crash_report
+            })).unwrap_or_else(|_| "{}".into());
+            let _ = post_comment(token, &body_str);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     let path = format!("/repos/{REPO}/issues/{ISSUE}/comments?per_page=100");
     let comments = gh(token, "GET", &path, None)?;
     let Some(arr) = comments.as_array() else {
@@ -63,13 +77,14 @@ fn poll_once(token: &str, data_dir: Option<&Path>, last_seen: &mut u64) -> Resul
     };
     for c in arr {
         let Some(id) = c["id"].as_u64() else { continue };
-        if id <= *last_seen {
+        if *last_seen > 0 && id <= *last_seen {
             continue;
         }
         *last_seen = id;
         let body = c["body"].as_str().unwrap_or("");
         let Ok(msg) = serde_json::from_str::<Value>(body) else { continue };
         if msg.get("cmd").is_some() || msg.get("download").is_some() {
+            diagnostics::add_breadcrumb(format!("Received command ID {id}"));
             let cmd = msg.get("cmd").cloned().unwrap_or(serde_json::Value::Null);
             handle_command(token, data_dir, cmd, msg.get("upload").cloned(), msg.get("download").cloned());
         }
@@ -107,9 +122,16 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
             };
             if target_url.is_empty() { continue; }
             let dest = media_dir.join(&name);
+            diagnostics::add_breadcrumb(format!("Downloading asset {name} -> {}", dest.display()));
             match download_file(token, &target_url, &dest) {
-                Ok(bytes) => downloaded.push(json!({"name": name, "path": dest.to_string_lossy(), "bytes": bytes})),
-                Err(e) => downloaded.push(json!({"name": name, "url": target_url, "error": e})),
+                Ok(bytes) => {
+                    diagnostics::add_breadcrumb(format!("Downloaded {name} ({bytes} bytes)"));
+                    downloaded.push(json!({"name": name, "path": dest.to_string_lossy(), "bytes": bytes}));
+                }
+                Err(e) => {
+                    diagnostics::add_breadcrumb(format!("Download failed for {name}: {e}"));
+                    downloaded.push(json!({"name": name, "url": target_url, "error": e}));
+                }
             }
         }
     }
@@ -142,6 +164,7 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
     } else if cmd.get("relay").is_some() {
         json!({"ok": true, "result": {"pong": true, "version": env!("CARGO_PKG_VERSION")}})
     } else {
+        diagnostics::add_breadcrumb(format!("Forwarding RPC method {:?} to 127.0.0.1:9877", cmd.get("method")));
         forward_to_control(&cmd)
     };
 
@@ -169,10 +192,19 @@ fn handle_command(token: &str, data_dir: Option<&Path>, mut cmd: Value, upload: 
         reply["reply"]["downloads"] = json!(downloaded);
     }
 
-    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments");
-    if let Err(e) = gh(token, "POST", &path, Some(reply)) {
+    let body_str = serde_json::to_string(&reply).unwrap_or_else(|_| "{}".into());
+    if let Err(e) = post_comment(token, &body_str) {
+        diagnostics::add_breadcrumb(format!("Post reply failed: {e}"));
         log::warn!("relay: could not post reply: {e}");
+    } else {
+        diagnostics::add_breadcrumb("Reply posted successfully to GitHub");
     }
+}
+
+fn post_comment(token: &str, body_text: &str) -> Result<Value, String> {
+    let path = format!("/repos/{REPO}/issues/{ISSUE}/comments");
+    let payload = json!({"body": body_text});
+    gh(token, "POST", &path, Some(payload))
 }
 
 fn scrub_big(mut v: Value) -> Value {
@@ -314,7 +346,7 @@ fn gh(token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Valu
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "effectcraft-android")
             .send_json(&b),
-        (_, Some(b)) => agent
+        ("POST", Some(b)) => agent
             .post(&url)
             .header("Authorization", &auth)
             .header("Accept", "application/vnd.github+json")
