@@ -21,7 +21,22 @@ fn android_main(app: AndroidApp) {
     let data_dir = app.internal_data_path();
     diagnostics::init(data_dir.clone());
     diagnostics::add_breadcrumb("EffectCraft Android engine starting");
-    
+
+    if let Some(ref dir) = data_dir {
+        let profile_dir = dir.join("profile");
+        let _ = effectcraft_host::app_dirs::set_profile_root(profile_dir.clone());
+        let _ = effectcraft_engine::render::disk_cache::set_profile_root(profile_dir);
+
+        let fonts_dir = dir.join("fonts");
+        let _ = std::fs::create_dir_all(&fonts_dir);
+        std::thread::spawn(move || {
+            effectcraft_text::fonts::add_source(&effectcraft_text::fonts::DirectorySource {
+                dirs: vec!["/system/fonts".into(), "/product/fonts".into(), fonts_dir],
+            });
+            log::info!("effectcraft: system & custom font sources initialized");
+        });
+    }
+
     log::info!("effectcraft android {}: starting", env!("CARGO_PKG_VERSION"));
     let session = effectcraft_host::session();
     let mut options = eframe::NativeOptions {
@@ -34,6 +49,13 @@ fn android_main(app: AndroidApp) {
         cn.instance_descriptor.backends =
             eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
     }
+    
+    // Prevent screen sleep during long renders and playback
+    app.set_window_flags(
+        android_activity::WindowManagerFlags::KEEP_SCREEN_ON,
+        android_activity::WindowManagerFlags::empty(),
+    );
+
     options.android_app = Some(app);
     // Always-on agent control channel (loopback JSON-lines, fixed port) so the
     // relay — or adb forward — can drive the app. Requests run on the UI thread

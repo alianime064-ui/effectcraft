@@ -61,7 +61,7 @@ fn serve(stream: TcpStream, tx: &Sender<ControlRequest>, ctx: &egui::Context) {
         let abandoned = req.abandoned.clone();
         tx.send(req).ok()?;
         ctx.request_repaint();
-        Some(rrx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| {
+        Some(rrx.recv_timeout(Duration::from_secs(600)).unwrap_or_else(|_| {
             // Nobody waits for it any more: the UI doesn't run it if it hasn't begun (#3328).
             abandoned.store(true, std::sync::atomic::Ordering::SeqCst);
             json!({"ok": false, "error": "timeout"})

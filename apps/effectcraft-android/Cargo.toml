@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 effectcraft-ui-egui = { workspace = true }
 effectcraft-host = { workspace = true }
+effectcraft-text = { workspace = true }
+effectcraft-engine = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu"] }
 egui = { workspace = true }
 log = { workspace = true }
