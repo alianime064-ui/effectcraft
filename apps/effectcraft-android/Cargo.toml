@@ -37,6 +37,8 @@ resizeable_activity = true
 [package.metadata.android.application]
 icon = "@mipmap/ic_launcher"
 theme = "@style/EffectCraftSplash"
+large_heap = true
+hardware_accelerated = true
 
 [package.metadata.android.sdk]
 target_sdk_version = 34
