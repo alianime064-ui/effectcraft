@@ -13,7 +13,8 @@ effectcraft-ui-egui = { workspace = true }
 effectcraft-host = { workspace = true }
 effectcraft-text = { workspace = true }
 effectcraft-engine = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "wgpu"] }
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "clipboard"] }
+cpal = { workspace = true }
 egui = { workspace = true }
 log = { workspace = true }
 

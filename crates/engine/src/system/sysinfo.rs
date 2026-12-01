@@ -168,7 +168,7 @@ pub fn process_memory() -> Option<u64> {
 
 /// Total and available physical memory, when the system reports them.
 pub fn memory() -> Option<SysMemory> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         return parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?);
     }
@@ -212,7 +212,7 @@ pub fn parse_df(text: &str) -> Option<(u64, u64)> {
 
 /// Total and available bytes of the disk holding `path`, when the system reports them.
 pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd"))]
     {
         return parse_df(&run("df", &["-Pk", &path.to_string_lossy()])?);
     }
@@ -239,7 +239,7 @@ pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
 /// `false` (their temporary folders are disk-backed by default). `path` may not exist yet: its
 /// nearest existing ancestor decides, as when the fill creates its scratch folder.
 pub fn is_memory_backed(path: &std::path::Path) -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let Some(canonical) = canonical_ancestor(path) else { return false };
         return std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|mountinfo| mountinfo_is_memory_backed(&mountinfo, &canonical));
@@ -254,7 +254,7 @@ pub fn is_memory_backed(path: &std::path::Path) -> bool {
 /// The canonical path of `path`'s nearest existing ancestor (or itself). Relative paths are
 /// resolved against the current directory first, so a new relative output folder still names
 /// the volume it will be created on.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn canonical_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let absolute = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().ok()?.join(path) };
     let mut p = absolute.as_path();
@@ -268,7 +268,7 @@ fn canonical_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// Whether a `/proc/self/mountinfo` listing mounts `path` on `tmpfs` or `ramfs`; the deepest
 /// matching mount point wins, and a later entry at the same mount point is the visible one.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn mountinfo_is_memory_backed(mountinfo: &str, path: &std::path::Path) -> bool {
     let mut best: Option<(usize, &str)> = None;
     for line in mountinfo.lines() {
@@ -283,7 +283,7 @@ pub(crate) fn mountinfo_is_memory_backed(mountinfo: &str, path: &std::path::Path
 }
 
 /// Undo mountinfo's octal escapes (`\040` space, `\011` tab, `\012` newline, `\134` backslash).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn unescape_mount(field: &str) -> String {
     let mut out = String::with_capacity(field.len());
     let mut chars = field.chars().peekable();
@@ -305,7 +305,7 @@ fn unescape_mount(field: &str) -> String {
 
 /// CPU model name.
 pub fn cpu_name() -> Option<String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let t = std::fs::read_to_string("/proc/cpuinfo").ok()?;
         return t.lines().find(|l| l.starts_with("model name")).and_then(|l| l.split(':').nth(1)).map(|s| s.trim().to_string());
