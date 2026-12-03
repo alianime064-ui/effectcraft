@@ -37,7 +37,10 @@ resizeable_activity = true
 
 [package.metadata.android.application]
 icon = "@mipmap/ic_launcher"
+label = "EffectCraft"
 theme = "@style/EffectCraftSplash"
+extract_native_libs = true
+has_code = false
 large_heap = true
 hardware_accelerated = true
 
@@ -55,3 +58,12 @@ name = "android.permission.INTERNET"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.READ_EXTERNAL_STORAGE"
 max_sdk_version = 32
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_VIDEO"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_IMAGES"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_AUDIO"
