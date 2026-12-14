@@ -50,7 +50,6 @@ pub fn parse_subtitles(content: &str) -> Vec<SubtitleCue> {
         let time_line = if trimmed.contains("-->") {
             trimmed
         } else {
-            // Could be index number line, check next line
             if let Some(&next) = lines.peek() {
                 if next.contains("-->") {
                     lines.next().unwrap().trim()
@@ -72,7 +71,6 @@ pub fn parse_subtitles(content: &str) -> Vec<SubtitleCue> {
             continue;
         };
 
-        // Collect text lines until empty line
         let mut text_lines = Vec::new();
         while let Some(&next) = lines.peek() {
             let t = next.trim();
@@ -83,10 +81,7 @@ pub fn parse_subtitles(content: &str) -> Vec<SubtitleCue> {
             if t.contains("-->") {
                 break;
             }
-            // Check if next is a purely numeric index followed by timestamp
             if t.parse::<u64>().is_ok() {
-                // Peek ahead further isn't directly supported by standard peekable, but if it's purely numeric
-                // we can consume and check if next is timestamp
                 let index_line = lines.next().unwrap();
                 if let Some(&after_index) = lines.peek() {
                     if after_index.contains("-->") {
@@ -155,37 +150,29 @@ fn import_subtitles(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut created_layers = Vec::new();
 
-    s.edit("Import Subtitles", None, |proj, _| {
-        let cm = proj.comp_mut(cid).ok_or(EngineError::NoComp)?;
-        for (i, cue) in cues.iter().enumerate() {
-            let mut layer = effectcraft_project::Layer::text(
-                format!("Subtitle {}", i + 1),
-                &cue.text,
-                [comp.width as f64, comp.height as f64],
-                &mut proj.next_id,
-            );
-            layer.in_point = Tick::from_seconds_f64(cue.start);
-            layer.out_point = Tick::from_seconds_f64(cue.end);
-            layer.start_time = Tick::from_seconds_f64(cue.start);
-
-            if let Some(tr) = layer.transform_mut() {
-                if let Some(p) = tr.prop_mut("position") {
-                    p.value = KV::Vec2([pos_x, pos_y]);
-                }
-            }
-            if let Some(txt) = layer.props.sub_mut("text") {
-                if let Some(st) = txt.prop_mut("sourceText") {
-                    if let KV::Text(ref mut doc) = st.value {
-                        doc.set_font_size(font_size);
+    for (i, cue) in cues.iter().enumerate() {
+        let name = format!("Subtitle {}", i + 1);
+        let res = s.execute("layer.newText", json!({
+            "comp": cid.0,
+            "name": name,
+            "text": cue.text,
+            "fontSize": font_size,
+            "position": [pos_x, pos_y],
+        }))?;
+        if let Some(lid) = res.get("layer").and_then(Value::as_u64).map(LayerId) {
+            created_layers.push(lid);
+            s.edit("Subtitle Timing", None, |proj, _| {
+                if let Some(cm) = proj.comp_mut(cid) {
+                    if let Some(l) = cm.layer_mut(lid) {
+                        l.in_point = Tick::from_seconds_f64(cue.start);
+                        l.out_point = Tick::from_seconds_f64(cue.end);
+                        l.start_time = Tick::from_seconds_f64(cue.start);
                     }
                 }
-            }
-
-            created_layers.push(layer.id);
-            cm.layers.push(layer);
+                Ok(())
+            })?;
         }
-        Ok(())
-    })?;
+    }
 
     Ok(json!({
         "subtitles": cues.len(),
@@ -203,13 +190,12 @@ fn export_subtitles(s: &mut Session, p: &Value) -> Result<Value> {
         None => path.to_ascii_lowercase().ends_with(".vtt"),
     };
 
-    // Collect text layers sorted by in_point
     let mut entries = Vec::new();
     for l in &comp.layers {
         if l.source == LayerSource::Text {
             let text = if let Some(pr) = l.props.prop("text/sourceText") {
                 match pr.value_at(l.layer_time(l.in_point)) {
-                    KV::Text(d) => d.text(),
+                    KV::Text(d) => d.text.clone(),
                     KV::Str(t) => t,
                     _ => l.name.clone(),
                 }
