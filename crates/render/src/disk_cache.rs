@@ -631,25 +631,48 @@ pub fn default_folder() -> PathBuf {
 /// the choice is testable without process-global state.
 pub fn default_folder_at(profile: Option<&Path>) -> PathBuf {
     if let Some(root) = profile {
-        return root.join("Caches").join("Disk Cache");
+        let path = root.join("Caches").join("Disk Cache");
+        let _ = std::fs::create_dir_all(&path);
+        return path;
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(c) = std::env::var("EFFECTCRAFT_CACHE_DIR") {
+            let path = PathBuf::from(c).join("disk-cache");
+            let _ = std::fs::create_dir_all(&path);
+            return path;
+        }
+        if let Ok(ext) = std::env::var("EXTERNAL_STORAGE") {
+            let path = PathBuf::from(ext).join("Android/data/ai.storyteller.effectcraft/cache/disk-cache");
+            let _ = std::fs::create_dir_all(&path);
+            return path;
+        }
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos")
         && let Some(h) = &home
     {
-        return h.join("Library/Caches/EffectCraft/Disk Cache");
+        let path = h.join("Library/Caches/EffectCraft/Disk Cache");
+        let _ = std::fs::create_dir_all(&path);
+        return path;
     }
     if cfg!(windows)
         && let Some(l) = std::env::var_os("LOCALAPPDATA")
     {
-        return PathBuf::from(l).join("EffectCraft").join("Disk Cache");
+        let path = PathBuf::from(l).join("EffectCraft").join("Disk Cache");
+        let _ = std::fs::create_dir_all(&path);
+        return path;
     }
     if let Some(x) = std::env::var_os("XDG_CACHE_HOME") {
-        return PathBuf::from(x).join("effectcraft/disk-cache");
+        let path = PathBuf::from(x).join("effectcraft/disk-cache");
+        let _ = std::fs::create_dir_all(&path);
+        return path;
     }
     // Without a home folder: a per-user folder in the shared temp folder, made private by `open`.
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    home.map(|h| h.join(".cache/effectcraft/disk-cache")).unwrap_or_else(|| std::env::temp_dir().join(format!("effectcraft-disk-cache-{user}")))
+    let path = home.map(|h| h.join(".cache/effectcraft/disk-cache")).unwrap_or_else(|| std::env::temp_dir().join(format!("effectcraft-disk-cache-{user}")));
+    let _ = std::fs::create_dir_all(&path);
+    path
 }
 
 /// A cache folder in the shared temp folder must be ours alone: not a link someone placed there,

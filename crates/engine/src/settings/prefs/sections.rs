@@ -75,12 +75,12 @@ page!(ProjectPrefs {
 
 page!(AutoSave {
     enabled: bool = true,
-    interval_minutes: u32 = 20,
+    interval_minutes: u32 = 5,
     max_versions: u32 = 5,
     /// `nextToProject` (an "EffectCraft Auto-Save" folder beside the project) or `custom`.
     location: String = "nextToProject".into(),
     folder: String = String::new(),
-    save_on_render_start: bool = false,
+    save_on_render_start: bool = true,
 });
 
 page!(CompositionPrefs {

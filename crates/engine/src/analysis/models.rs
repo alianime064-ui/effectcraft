@@ -636,6 +636,40 @@ fn install(s: &mut Session, p: &Value, task: Task) -> Result<Value> {
     Ok(json!({"id": m.id, "path": dest.display().to_string()}))
 }
 
+fn fetch_url(url: &str, dest: &Path) -> std::result::Result<(), String> {
+    if let Ok(out) = std::process::Command::new("curl")
+        .args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"])
+        .arg(dest)
+        .arg(url)
+        .output()
+    {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    if let Ok(out) = std::process::Command::new("wget")
+        .args(["-q", "--tries=2", "--timeout=20", "-O"])
+        .arg(dest)
+        .arg(url)
+        .output()
+    {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    let py_script = "import urllib.request, sys; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])";
+    if let Ok(out) = std::process::Command::new("python3")
+        .args(["-c", py_script, url])
+        .arg(dest)
+        .output()
+    {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    Err(format!("downloading requires curl, wget, or python3; or download {url} in a browser and use Install from File"))
+}
+
 fn download(s: &mut Session, p: &Value, task: Task) -> Result<Value> {
     let k = kind(task);
     let cmd = format!("{}.model.download", k.prefix);
@@ -652,15 +686,9 @@ fn download(s: &mut Session, p: &Value, task: Task) -> Result<Value> {
     spawn(s.models.lane(task), k.label, format!("Downloading {} ({size})…", m.name), wait, None, m.id, move |_| {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let tmp = dir.join(format!("{}.part", m.file_name));
-        let out = std::process::Command::new("curl")
-            .args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"])
-            .arg(&tmp)
-            .arg(m.url)
-            .output()
-            .map_err(|e| format!("downloading needs curl ({e}); or download {} in a browser and use Install from File", m.url))?;
-        if !out.status.success() {
+        if let Err(e) = fetch_url(m.url, &tmp) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(e);
         }
         let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}"))?;
         let _ = std::fs::remove_file(&tmp);

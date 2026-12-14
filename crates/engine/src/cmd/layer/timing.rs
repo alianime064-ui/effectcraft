@@ -98,6 +98,7 @@ pub(super) fn slip(s: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(d)) => fr.snap_nearest(Tick::from_seconds_f64(d)),
         _ => return Err(bad("layer.slip", "delta (seconds) or frames required")),
     };
+    let clamp = b_p(p, "clamp").unwrap_or(true);
     // Allowed shift per layer: the source span [lo, hi] in comp time must keep covering in..out.
     let mut shifts: Vec<(LayerId, Tick)> = Vec::new();
     for l in comp.layers.iter().filter(|l| ids.contains(&l.id)) {
@@ -116,10 +117,11 @@ pub(super) fn slip(s: &mut Session, p: &Value) -> Result<Value> {
         let (a, b) = (l.comp_time(Tick::ZERO), l.comp_time(dur));
         let (lo, hi) = (a.min(b), a.max(b));
         let (min_d, max_d) = (l.out_point - hi, l.in_point - lo);
-        if min_d > max_d {
+        if clamp && min_d > max_d {
             continue;
         }
-        shifts.push((l.id, delta.max(min_d).min(max_d)));
+        let applied = if clamp { delta.max(min_d).min(max_d) } else { delta };
+        shifts.push((l.id, applied));
     }
     if shifts.is_empty() {
         return Err(bad("layer.slip", "select a footage or precomp layer (without time remapping)"));
@@ -133,9 +135,21 @@ pub(super) fn slip(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
+    let updated_comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
     Ok(json!({
         "requested": delta.seconds(),
-        "slipped": shifts.iter().map(|(id, d)| json!({"layer": id.0, "delta": d.seconds(), "clamped": *d != delta})).collect::<Vec<_>>(),
+        "slipped": shifts.iter().map(|(id, d)| {
+            let (source_in, source_out) = updated_comp.layer(*id).map(|l| {
+                (l.layer_time(l.in_point).seconds(), l.layer_time(l.out_point).seconds())
+            }).unwrap_or((0.0, 0.0));
+            json!({
+                "layer": id.0,
+                "delta": d.seconds(),
+                "clamped": *d != delta,
+                "sourceIn": source_in,
+                "sourceOut": source_out,
+            })
+        }).collect::<Vec<_>>(),
     }))
 }
 

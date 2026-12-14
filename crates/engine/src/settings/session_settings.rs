@@ -207,7 +207,7 @@ impl Session {
         use effectcraft_render::disk_cache::{DiskCache, default_folder};
         let d = &self.prefs.disk;
         let folder = if d.disk_cache_folder.trim().is_empty() {
-            (self.config.is_some() && !cfg!(target_arch = "wasm32")).then(default_folder)
+            (!cfg!(target_arch = "wasm32")).then(default_folder)
         } else {
             Some(std::path::PathBuf::from(d.disk_cache_folder.trim()))
         };
@@ -330,9 +330,27 @@ impl Session {
         }
     }
 
-    /// Fallback folder for auto-saves of untitled projects (next to the settings).
+    /// Fallback folder for auto-saves of untitled projects (next to the settings, or on Downloads/temp).
     pub fn default_autosave_root(&self) -> Option<std::path::PathBuf> {
-        self.config.as_ref().and_then(|c| c.dir())
+        if let Some(dir) = self.config.as_ref().and_then(|c| c.dir()) {
+            return Some(dir);
+        }
+        if let Ok(p) = std::env::var("EFFECTCRAFT_AUTOSAVE_DIR") {
+            let path = std::path::PathBuf::from(p);
+            let _ = std::fs::create_dir_all(&path);
+            return Some(path);
+        }
+        #[cfg(target_os = "android")]
+        {
+            if let Ok(ext) = std::env::var("EXTERNAL_STORAGE") {
+                let download = std::path::PathBuf::from(ext).join("Download").join("EffectCraft Autosave");
+                let _ = std::fs::create_dir_all(&download);
+                return Some(download);
+            }
+        }
+        let fallback = std::env::temp_dir().join("EffectCraft Autosave");
+        let _ = std::fs::create_dir_all(&fallback);
+        Some(fallback)
     }
 
     /// Where auto-saves live: the config store's [`crate::config::FileOps`], else the file system.
