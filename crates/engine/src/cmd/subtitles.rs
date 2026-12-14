@@ -164,9 +164,9 @@ fn import_subtitles(s: &mut Session, p: &Value) -> Result<Value> {
                 [comp.width as f64, comp.height as f64],
                 &mut proj.next_id,
             );
-            layer.in_point = Tick::from_seconds(cue.start);
-            layer.out_point = Tick::from_seconds(cue.end);
-            layer.start_time = Tick::from_seconds(cue.start);
+            layer.in_point = Tick::from_seconds_f64(cue.start);
+            layer.out_point = Tick::from_seconds_f64(cue.end);
+            layer.start_time = Tick::from_seconds_f64(cue.start);
 
             if let Some(tr) = layer.transform_mut() {
                 if let Some(p) = tr.prop_mut("position") {
@@ -175,7 +175,7 @@ fn import_subtitles(s: &mut Session, p: &Value) -> Result<Value> {
             }
             if let Some(txt) = layer.props.sub_mut("text") {
                 if let Some(st) = txt.prop_mut("sourceText") {
-                    if let KV::TextDoc(ref mut doc) = st.value {
+                    if let KV::Text(ref mut doc) = st.value {
                         doc.set_font_size(font_size);
                     }
                 }
@@ -209,7 +209,7 @@ fn export_subtitles(s: &mut Session, p: &Value) -> Result<Value> {
         if l.source == LayerSource::Text {
             let text = if let Some(pr) = l.props.prop("text/sourceText") {
                 match pr.value_at(l.layer_time(l.in_point)) {
-                    KV::TextDoc(d) => d.text(),
+                    KV::Text(d) => d.text(),
                     KV::Str(t) => t,
                     _ => l.name.clone(),
                 }

@@ -50,7 +50,7 @@ fn detect_beats(s: &mut Session, p: &Value) -> Result<Value> {
     // Mix composition audio in 1-second chunks across the work area
     let mut all_samples = Vec::with_capacity(total_samples * 2);
     let mut cur = a;
-    let block_tick = Tick::from_seconds(1.0);
+    let block_tick = Tick::from_seconds_f64(1.0);
     while cur < b {
         let chunk_dur = (b - cur).min(block_tick);
         let frames = ((chunk_dur.seconds() * RATE as f64).round() as usize).max(1);
@@ -150,7 +150,7 @@ fn detect_beats(s: &mut Session, p: &Value) -> Result<Value> {
             }
             last_beat_hop = Some(i);
             let sec = a.seconds() + (i as f64 / hop_rate);
-            let tick = a + Tick::from_seconds(i as f64 / hop_rate);
+            let tick = a + Tick::from_seconds_f64(i as f64 / hop_rate);
             beats_sec.push((sec * 1000.0).round() / 1000.0);
             beats_ticks.push(tick);
         }
@@ -210,7 +210,7 @@ fn audio_meters(s: &mut Session, p: &Value) -> Result<Value> {
     let cid = comp_id(s, p)?;
     let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
     let t = match f_p(p, "time") {
-        Some(sec) => Tick::from_seconds(sec),
+        Some(sec) => Tick::from_seconds_f64(sec),
         None => s.time_of(cid),
     };
     let dur_sec = f_p(p, "window").unwrap_or(0.05).clamp(0.01, 1.0);
