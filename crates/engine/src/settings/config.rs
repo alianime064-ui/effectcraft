@@ -224,13 +224,19 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// given the temporary file, already created. A failed write or rename removes the temporary
 /// file and leaves `path` untouched.
 pub fn atomic_write_with(path: &Path, data: &[u8], write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
-    let (mut f, tmp) = create_temp(path)?;
-    let written = write(&mut f, data);
-    // Closed before the rename (Windows can't rename an open file).
-    drop(f);
-    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(parent);
     }
-    Ok(())
+    if let Ok((mut f, tmp)) = create_temp(path) {
+        let written = write(&mut f, data);
+        // Closed before the rename (Windows can't rename an open file).
+        drop(f);
+        if written.is_ok() && std::fs::rename(&tmp, path).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    // Direct write fallback (e.g. Android shared storage / FUSE mounts where hidden dotfiles or rename return EPERM / os error 1)
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
+    write(&mut f, data)
 }

@@ -329,8 +329,58 @@ fn bare_uid(path: &str) -> Option<Uid> {
     path.trim().strip_prefix('@')?.parse().ok()
 }
 
+fn match_name_alias(match_id: &str, name: &str, m: &str) -> bool {
+    let m_trim = m.trim();
+    if match_id.eq_ignore_ascii_case(m_trim) || name.eq_ignore_ascii_case(m_trim) {
+        return true;
+    }
+    match m_trim {
+        "ADBE Transform Group" => match_id == "transform",
+        "ADBE Position" => match_id == "position",
+        "ADBE Position_0" => match_id == "positionX",
+        "ADBE Position_1" => match_id == "positionY",
+        "ADBE Position_2" => match_id == "positionZ",
+        "ADBE Anchor Point" => match_id == "anchor" || match_id == "poi",
+        "ADBE Scale" => match_id == "scale",
+        "ADBE Rotate Z" | "ADBE Rotation" => match_id == "rotation",
+        "ADBE Rotate X" => match_id == "rotationX",
+        "ADBE Rotate Y" => match_id == "rotationY",
+        "ADBE Orientation" => match_id == "orientation",
+        "ADBE Opacity" => match_id == "opacity",
+        "ADBE Mask Parade" => match_id == "masks",
+        "ADBE Mask Atom" => match_id == "mask",
+        "ADBE Mask Shape" => match_id == "path",
+        "ADBE Mask Feather" => match_id == "feather",
+        "ADBE Mask Opacity" => match_id == "opacity",
+        "ADBE Mask Offset" | "ADBE Mask Expansion" => match_id == "expansion",
+        "ADBE Effect Parade" => match_id == "effects",
+        "ADBE Text Properties" => match_id == "text",
+        "ADBE Text Document" => match_id == "sourceText",
+        "ADBE Text Path Options" => match_id == "pathOptions",
+        "ADBE Text More Options" => match_id == "moreOptions",
+        "ADBE Text Animators" => match_id == "animators",
+        "ADBE Root Vectors Group" | "ADBE Vectors Group" => match_id == "contents",
+        "ADBE Material Options Group" => match_id == "materialOptions",
+        "ADBE Camera Options Group" => match_id == "cameraOptions",
+        "ADBE Light Options Group" => match_id == "lightOptions",
+        "ADBE Audio Group" => match_id == "audio",
+        "ADBE Audio Levels" => match_id == "levels",
+        "ADBE Time Remapping" => match_id == "timeRemap",
+        "ADBE Layer Styles" => match_id == "layerStyles",
+        "ADBE MTrackers" => match_id == "motionTrackers",
+        _ => false,
+    }
+}
+
 pub fn parse_path(s: &str) -> Vec<Seg> {
-    s.split(['/', '.'])
+    s.split('/')
+        .flat_map(|part| {
+            if part.starts_with("ADBE ") || part.contains(' ') {
+                vec![part]
+            } else {
+                part.split('.').collect::<Vec<_>>()
+            }
+        })
         .filter(|x| !x.is_empty())
         .map(|seg| {
             if let Some(u) = seg.strip_prefix('@').and_then(|u| u.parse().ok()) {
@@ -368,7 +418,7 @@ impl PropGroup {
             Seg::Uid(u) => self.children.iter().position(|c| c.uid() == *u),
             Seg::Index(i) => (*i >= 1 && *i <= self.children.len()).then(|| i - 1),
             Seg::Match(m, n) => {
-                self.children.iter().enumerate().filter(|(_, c)| c.match_id() == m || c.name().eq_ignore_ascii_case(m)).nth(n.saturating_sub(1)).map(|(i, _)| i)
+                self.children.iter().enumerate().filter(|(_, c)| match_name_alias(c.match_id(), c.name(), m)).nth(n.saturating_sub(1)).map(|(i, _)| i)
             }
         }
     }

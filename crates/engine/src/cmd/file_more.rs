@@ -559,6 +559,7 @@ fn run_script(s: &mut Session, p: &Value) -> Result<Value> {
     let mut script_path = None;
     let steps: Vec<Value> = match (p.get("steps"), str_p(p, "path")) {
         (Some(Value::Array(a)), _) => a.clone(),
+        (None, _) if p.is_array() => p.as_array().cloned().unwrap_or_default(),
         (_, Some(path)) => {
             let bytes = s.services.read_file(path).map_err(|e| EngineError::Other(format!("cannot read {path}: {e}")))?;
             script_path = s.services.full_path(path);
@@ -576,14 +577,19 @@ fn run_script(s: &mut Session, p: &Value) -> Result<Value> {
         _ => return Err(bad("file.runScript", "missing `path` (or inline `steps`)")),
     };
     // A command script read from a file is a script: it can't change what scripts may do.
-    let from_file = p.get("steps").is_none();
+    let from_file = p.get("steps").is_none() && !p.is_array();
     let mut results = vec![];
     for (i, step) in steps.iter().enumerate() {
-        let (id, params) = match (step.get("command").or(step.get("id")).and_then(Value::as_str), step.get("method").and_then(Value::as_str)) {
-            (Some(id), _) => (id.to_string(), step.get("params").cloned().unwrap_or(json!({}))),
+        let (id, params) = match (
+            step.get("command").or(step.get("id")).or(step.get("action")).and_then(Value::as_str),
+            step.get("method").and_then(Value::as_str),
+        ) {
+            (Some(id), _) => (id.to_string(), step.get("params").or(step.get("args")).cloned().unwrap_or(json!({}))),
             (None, Some("engine.execute")) => {
                 let pp = step.get("params").cloned().unwrap_or(json!({}));
-                (pp.get("id").and_then(Value::as_str).unwrap_or_default().to_string(), pp.get("params").cloned().unwrap_or(json!({})))
+                let cmd_id = pp.get("id").or(pp.get("command")).and_then(Value::as_str).unwrap_or_default().to_string();
+                let cmd_params = pp.get("params").cloned().unwrap_or(json!({}));
+                (cmd_id, cmd_params)
             }
             _ => return Err(bad("file.runScript", format!("step {}: needs `command`", i + 1))),
         };

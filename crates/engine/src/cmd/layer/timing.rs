@@ -117,10 +117,15 @@ pub(super) fn slip(s: &mut Session, p: &Value) -> Result<Value> {
         let (a, b) = (l.comp_time(Tick::ZERO), l.comp_time(dur));
         let (lo, hi) = (a.min(b), a.max(b));
         let (min_d, max_d) = (l.out_point - hi, l.in_point - lo);
-        if clamp && min_d > max_d {
-            continue;
-        }
-        let applied = if clamp { delta.max(min_d).min(max_d) } else { delta };
+        let applied = if clamp {
+            if min_d <= max_d {
+                delta.clamp(min_d, max_d)
+            } else {
+                min_d
+            }
+        } else {
+            delta
+        };
         shifts.push((l.id, applied));
     }
     if shifts.is_empty() {

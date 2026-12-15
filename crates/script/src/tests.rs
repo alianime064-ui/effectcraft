@@ -2174,3 +2174,27 @@ fn combined_title_script_keeps_the_project_and_undo_history() {
     s.undo();
     assert_eq!(s.project, before);
 }
+
+#[test]
+fn shape_and_mask_point_array_shorthand() {
+    let mut s = session();
+    let out = run(
+        &mut s,
+        r#"
+        var comp = app.project.items.addComp("Mask Comp", 1920, 1080, 1, 5, 30);
+        var solid = comp.layers.addSolid([1,1,1], "Solid", 1920, 1080, 1);
+        var mask1 = solid.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        mask1.property("ADBE Mask Shape").setValue([[0,0], [100,0], [100,100], [0,100]]);
+        
+        var mask2 = solid.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        mask2.property("ADBE Mask Shape").setValue({ points: [[10,10], [50,10], [50,50]], closed: true });
+
+        var shape = new Shape([[20,20], [80,20], [80,80]]);
+        var mask3 = solid.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        mask3.property("ADBE Mask Shape").setValue(shape);
+
+        mask1.property("ADBE Mask Shape").value.vertices.length;
+    "#,
+    );
+    assert_eq!(out.result, json!(4));
+}

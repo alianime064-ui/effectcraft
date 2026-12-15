@@ -128,6 +128,17 @@ fn android_main(app: AndroidApp) {
             }
 
             let rx = control_server::start(9877, cc.egui_ctx.clone());
+
+            // Persistent background pump: keep egui & control channel responsive in split-screen / background
+            let bg_ctx = cc.egui_ctx.clone();
+            std::thread::Builder::new()
+                .name("ec-bg-pump".into())
+                .spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    bg_ctx.request_repaint();
+                })
+                .ok();
+
             let mut app = effectcraft_ui_egui::EffectcraftApp::new(session);
             app.set_gpu_failure_bridge(gpu_failures);
 

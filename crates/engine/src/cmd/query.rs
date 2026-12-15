@@ -206,10 +206,29 @@ fn state(s: &mut Session, _: &Value) -> Result<Value> {
     Ok(serde_json::to_value(&s.state).unwrap_or_default())
 }
 
+fn ping(_: &mut Session, _: &Value) -> Result<Value> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    Ok(json!({"pong": true, "timestamp": now}))
+}
+
+fn app_info(s: &mut Session, _: &Value) -> Result<Value> {
+    Ok(json!({
+        "name": "EffectCraft",
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "activeComp": s.state.active_comp.map(|c| c.0),
+        "path": s.path,
+        "dirty": s.is_dirty(),
+    }))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        query!("system.ping", "System Ping", "{} → pong: true, timestamp", ping),
+        query!("app.info", "App Info", "{} → name, version, platform, arch, activeComp, path, dirty", app_info),
         query!("command.list", "List Commands", "{filter?, enabledOnly?, schemas? (add each command's params JSON Schema)}", list),
-        query!("command.describe", "Describe Command", "{command} → id, label, menu, shortcut, params doc, JSON `schema`, enabled", describe),
+        query!("command.describe", "Describe Command", "{command} → id, label, menu, shortcut, params doc, JSON `schema`, enabled, why", describe),
         query!("app.capabilities", "App Capabilities", "{} → version, command/effect counts, export formats, parity summary", capabilities),
         query!("project.summary", "Project Summary", "{}", summary),
         query!("comp.info", "Composition Info", "{comp?}", comp_info),

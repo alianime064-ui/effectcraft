@@ -492,8 +492,8 @@ function KeyframeEase(speed, influence) {
   this.influence = influence === undefined ? 16.666666667 : influence;
 }
 
-function Shape() {
-  if (!(this instanceof Shape)) return new Shape();
+function Shape(v, closed) {
+  if (!(this instanceof Shape)) return new Shape(v, closed);
   this.vertices = [];
   this.inTangents = [];
   this.outTangents = [];
@@ -505,6 +505,16 @@ function Shape() {
   this.featherTensions = [];
   this.featherTypes = [];
   this.featherRelCornerAngles = [];
+  if (Array.isArray(v)) {
+    this.vertices = v;
+    if (closed !== undefined) this.closed = !!closed;
+  } else if (v && typeof v === "object") {
+    if (Array.isArray(v.vertices)) this.vertices = v.vertices;
+    else if (Array.isArray(v.points)) this.vertices = v.points;
+    if (Array.isArray(v.inTangents)) this.inTangents = v.inTangents;
+    if (Array.isArray(v.outTangents)) this.outTangents = v.outTangents;
+    if (v.closed !== undefined) this.closed = !!v.closed;
+  }
 }
 
 function MarkerValue(comment, chapter, url, frameTarget, cuePointName, params) {
@@ -938,6 +948,11 @@ Property.prototype.property = function () { return null; };
       return __get("textdoc", { comp: this.__layer.__comp, layer: this.__layer.__id, uid: this.__uid, time: time, attrs: td.__attrs() });
     }
     if (t === "SHAPE") {
+      if (Array.isArray(v)) {
+        v = { vertices: v, closed: true };
+      } else if (v && typeof v === "object" && Array.isArray(v.points) && !v.vertices) {
+        v = { vertices: v.points, inTangents: v.inTangents, outTangents: v.outTangents, closed: v.closed !== false };
+      }
       if (!v?.vertices) throw __err("value must be a Shape");
       var n = v.vertices.length;
       function fit(a) { var o = []; for (var i = 0; i < n; i++) o.push(a?.[i] ? [a[i][0], a[i][1]] : [0, 0]); return o; }
