@@ -4,7 +4,7 @@ use effectcraft_project::{LayerId, Marker};
 use effectcraft_time::Tick;
 use serde_json::{Value, json};
 
-use super::{CommandSpec, b_p, bad, comp_id, f_p, has_comp};
+use super::{CommandSpec, b_p, comp_id, f_p, has_comp};
 use crate::{EngineError, Result, Session, cmd};
 
 /// `audio.detectBeats`: computes onset novelty, auto-correlates for tempo (BPM), picks transient
@@ -249,7 +249,7 @@ fn detect_beats(s: &mut Session, p: &Value) -> Result<Value> {
 /// or specified time.
 fn audio_meters(s: &mut Session, p: &Value) -> Result<Value> {
     let cid = comp_id(s, p)?;
-    let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
+    let _comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
     let t = match f_p(p, "time") {
         Some(sec) => Tick::from_seconds_f64(sec),
         None => s.time_of(cid),

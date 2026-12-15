@@ -223,7 +223,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// [`atomic_write`] with an injectable temp-file writer (tests simulate a crash mid-write); it is
 /// given the temporary file, already created. A failed write or rename removes the temporary
 /// file and leaves `path` untouched.
-pub fn atomic_write_with(path: &Path, data: &[u8], write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+pub fn atomic_write_with(path: &Path, data: &[u8], mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(parent);
     }
